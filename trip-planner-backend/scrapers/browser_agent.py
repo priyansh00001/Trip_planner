@@ -318,16 +318,11 @@ import threading
 from typing import Dict, List
 
 from core.config import settings
-from langchain_groq import ChatGroq
+from core.llm import get_llm
 
 logger = logging.getLogger(__name__)
 
-llm = ChatGroq(
-    api_key=settings.GROQ_API_KEY,
-    model="llama-3.3-70b-versatile",
-    temperature=0,
-    max_tokens=4000,
-)
+llm = get_llm(max_tokens=4000)
 
 _USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",

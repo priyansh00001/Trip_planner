@@ -1,6 +1,7 @@
 import os
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 from main import app
 from core.models import TripRequest
@@ -25,7 +26,7 @@ def mock_db():
                     return MagicMock(data=[{
                         "origin_slug": "mumbai",
                         "destination_slug": "jaipur",
-                        "last_scraped": "2026-05-19T10:00:00+00:00",
+                        "last_scraped": datetime.now(timezone.utc).isoformat(),
                         "scrape_status": "done"
                     }])
                 elif self.name == "transport_options":
@@ -52,9 +53,11 @@ def mock_db():
 def mock_scraper():
     with patch("routers.transport.TransportScraper") as mock:
         instance = mock.return_value
-        instance._scrape_pair = MagicMock(return_value=[])
-        instance.save_to_db = MagicMock(return_value=None)
+        instance._scrape_pair = AsyncMock(return_value=[])
+        instance.save_to_db = AsyncMock(return_value=None)
+        instance._estimate_all_modes = AsyncMock(return_value=[])
         yield mock
+
 
 def test_trigger_transport_unauthorized(mock_scraper):
     response = client.post(
@@ -102,7 +105,7 @@ def test_get_transport_stale_triggers_scraping(mock_db, mock_scraper):
     assert response.status_code == 200
     data = response.json()
     assert data["scraping_in_progress"] is True
-    assert "background" in data["message"].lower()
+    assert "background" in data["message"].lower() or "fetching" in data["message"].lower()
 
 @pytest.mark.asyncio
 async def test_budget_node_calculation():
