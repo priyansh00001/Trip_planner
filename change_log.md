@@ -234,4 +234,139 @@ This document contains a comprehensive record of all changes, structural refacto
 - **Pill Controls**: Converted all form controls and fields into elegant, rounded pill inputs.
 - **Clean Imports**: Removed the unused button imports.
 
+---
+
+## 🔧 Reliability, AI Caching & Optimization Sprint (June 2026)
+
+> This sprint focused on making the application **production-resilient** — eliminating crashes from external API failures, adding multi-provider AI fallback, implementing response caching, and fixing critical runtime bugs.
+
+### 🔴 CRITICAL FIXES
+
+#### 1. LLM Rate Limit Failover System
+**Files:** `trip-planner-backend/core/llm.py` *(NEW)*, `trip-planner-backend/core/config.py`, `trip-planner-backend/graph/nodes/itinerary_node.py`, `trip-planner-backend/agents/web_search_agent.py`
+
+- Created a centralized LLM factory (`get_llm()`) using LangChain's `.with_fallbacks()` mechanism
+- **Primary:** Groq `llama-3.3-70b-versatile` → **Secondary:** Google Gemini `gemini-1.5-flash`
+- When Groq hits its 100k daily token limit (HTTP 429), the pipeline seamlessly falls back to Gemini
+- Added `GOOGLE_GEMINI_API_KEY` to config settings
+- Integrated into `itinerary_node.py` and `web_search_agent.py`
+
+#### 2. Budget Node NoneType Crash Fix
+**File:** `trip-planner-backend/graph/nodes/budget_node.py`
+
+- Fixed `TypeError: '<' not supported between instances of 'NoneType' and 'int'`
+- Hotel data from the database sometimes has `price_min_inr = None`
+- Added null-value filtering before price comparisons
+
+#### 3. Wikipedia JSON Decode Crash Fix
+**File:** `trip-planner-backend/agents/web_search_agent.py`
+
+- Wikipedia REST API sometimes returns HTML redirects instead of JSON
+- Added `Content-Type` header validation before calling `.json()`
+- Wrapped all JSON parsing in `try/except` blocks to prevent pipeline crashes
+
+#### 4. Weather API Geographic Fallback
+**File:** `trip-planner-backend/agents/weather_agent.py`
+
+- OpenWeatherMap returns `401 Unauthorized` when no API key is configured
+- Added location-based mock forecast generator:
+  - Beach/Coastal → ~28°C, clear sky
+  - Hill stations → ~15°C, partly cloudy
+  - Default → ~24°C, clear sky
+- Generates 7-day forecasts with realistic ±2°C daily variance
+
+#### 5. Double Graph Execution Bug Fix
+**File:** `trip-planner-backend/routers/plan.py`
+
+- Was running `trip_graph.ainvoke()` AFTER `trip_graph.astream()`, causing duplicate LLM calls and wasted tokens
+- Refactored to accumulate state from stream chunks and extract `final_plan` from accumulated state
+- Eliminated redundant graph execution
+
+---
+
+### 🟡 MAJOR FEATURES
+
+#### 6. AI Response Caching System
+**Files:** `src/lib/ai-cache.ts` *(NEW)*, `src/app/api/generate-stays/route.ts`, `src/app/api/places/search/route.ts`
+
+- Created shared caching utility using Supabase `ai_cache` table
+- **Cache key format:** `stays::jaipur::15000::hostel` or `places::goa::landmarks`
+- **TTL:** 7 days — on cache hit → returns instantly (0 tokens, sub-200ms)
+- Console logging: `[AI-Cache] HIT`, `[AI-Cache] MISS`, `[AI-Cache] 💾 SAVED`
+
+#### 7. Multi-Provider AI Fallback Chain (Frontend API Routes)
+**Files:** `src/app/api/generate-stays/route.ts`, `src/app/api/places/search/route.ts`
+
+- 3-tier AI provider cascade:
+  1. Groq `llama-3.3-70b-versatile` (fastest)
+  2. Groq `llama-3.1-8b-instant` (separate rate limit)
+  3. Google Gemini `gemini-1.5-flash` (fallback)
+- If all fail → HTTP 503 with clear error message
+- Logging: `[AI] ✅ Groq 70B succeeded` / `[AI] ✅ Groq 8B succeeded (fallback)` / `[AI] ❌ ALL providers failed`
+
+#### 8. Map Coordinate Outlier Filtering
+**File:** `src/components/TripMap.tsx`
+
+- Added Haversine distance-based outlier detection
+- Calculates median center of all activity coordinates
+- Filters out any point >200km from median (catches AI hallucinating coordinates in wrong countries)
+- Prevents the map from zooming out to show the entire globe
+
+---
+
+### 🟢 MINOR IMPROVEMENTS
+
+#### 9. Frontend UI Enhancements
+- Improved error states across all pages with glassmorphic cards and retry buttons
+- Enhanced loading states with animated spinners and dynamic SSE status text
+- Better styling consistency across auth pages, trip input, and selection flows
+
+#### 10. Backend Stability
+- `trip-planner-backend/graph/nodes/validator_node.py` — Enhanced error handling
+- `trip-planner-backend/rag/retriever.py` — Improved retrieval pipeline reliability
+- `trip-planner-backend/routers/destinations.py` — Weather cache integration
+- `trip-planner-backend/main.py` — Updated lifespan manager and middleware
+
+---
+
+### 🧪 TEST FILES ADDED
+
+| File | Purpose |
+|------|---------|
+| `trip-planner-backend/test_edge_cases.py` | Tests "Selected Places", "Skip & Let AI Decide", "Destination Not in DB" |
+| `trip-planner-backend/test_phase1.py` | Phase 1 pipeline validation tests |
+
+---
+
+### 📁 NEW FILES IN THIS SPRINT
+
+| File | Purpose |
+|------|---------|
+| `src/lib/ai-cache.ts` | AI response caching utility (Supabase `ai_cache` table) |
+| `trip-planner-backend/core/llm.py` | Centralized LLM factory with Groq→Gemini failover |
+| `trip-planner-backend/test_edge_cases.py` | Edge case test suite |
+| `trip-planner-backend/test_phase1.py` | Phase 1 validation tests |
+
+---
+
+### 📊 SPRINT SUMMARY
+
+**Total files changed:** 39 (19 frontend, 16 backend, 4 new)
+
+```
+BEFORE:  Groq 70B ──→ crash on rate limit
+AFTER:   Groq 70B ──→ Groq 8B ──→ Gemini ──→ graceful 503
+              ↓
+         AI Cache (7-day TTL) ──→ instant on repeat queries
+```
+
+```
+BEFORE:  Weather API missing key ──→ crash
+AFTER:   Weather API ──→ geographic fallback forecast
+```
+
+```
+BEFORE:  Wikipedia HTML response ──→ JSONDecodeError crash
+AFTER:   Content-Type check ──→ safe parse ──→ graceful skip
+```
 

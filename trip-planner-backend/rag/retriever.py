@@ -65,7 +65,7 @@ class DestinationRetriever:
 
         # Step 3: Search places index
         place_ids = []
-        place_results = places_index.search(query_vector, k=20)
+        place_results = places_index.search(query_vector, k=20, threshold=0.0)
         for record_id, score in place_results:
             place_ids.append(record_id)
 
@@ -77,12 +77,12 @@ class DestinationRetriever:
             # Filter to this destination and sort by fee if budget
             places = places_response.data or []
             if budget_tier == "budget":
-                places.sort(key=lambda x: x.get("entry_fee_inr", 0))
+                places.sort(key=lambda x: x.get("entry_fee_inr") or 0)
             result.places = places
 
         # Step 4: Search hotels index
         hotel_ids = []
-        hotel_results = hotels_index.search(query_vector, k=15)
+        hotel_results = hotels_index.search(query_vector, k=15, threshold=0.0)
         for record_id, score in hotel_results:
             hotel_ids.append(record_id)
 
@@ -93,7 +93,7 @@ class DestinationRetriever:
 
             # Filter and sort by price
             hotels = [h for h in (hotels_response.data or []) if not h.get("is_stale", False)]
-            hotels.sort(key=lambda x: x.get("price_min_inr", 999999))
+            hotels.sort(key=lambda x: x.get("price_min_inr") or 999999)
             result.hotels = hotels[:15]
 
         # Step 5: Fetch events
@@ -132,14 +132,14 @@ class DestinationRetriever:
 
         # Step 7: Search blogs index
         blog_ids = []
-        blog_results = blogs_index.search(query_vector, k=5)
+        blog_results = blogs_index.search(query_vector, k=5, threshold=0.0)
         for record_id, score in blog_results:
             blog_ids.append(record_id)
 
         if blog_ids:
             blogs_response = db.table("blogs_and_guides").select(
                 "key_tips, local_insights"
-            ).in_("id", blog_ids).execute()
+            ).in_("id", blog_ids).eq("destination_id", destination_id).execute()
 
             for blog in (blogs_response.data or []):
                 result.blog_tips.extend(blog.get("key_tips", []))

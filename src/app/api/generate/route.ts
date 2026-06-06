@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     const tripData = await request.json()
     const { destination, duration_days, budget_range, preference, confirmed_stay, selected_places } = tripData
 
-    const BACKEND = process.env.PYTHON_BACKEND_URL ?? "http://localhost:8000";
+    const BACKEND = process.env.PYTHON_BACKEND_URL ?? "http://127.0.0.1:8000";
 
     // Handle potential legacy fields if the frontend hasn't been fully updated yet
     const startDate = tripData.startDate || new Date().toISOString().split('T')[0];

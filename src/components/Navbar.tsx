@@ -11,17 +11,36 @@ export function Navbar() {
   const pathname = usePathname()
   const [isOpen, setIsOpen] = useState(false)
   const [user, setUser] = useState<any>(null)
+  const [mounted, setMounted] = useState(false)
   
   const isHidden = pathname?.startsWith('/generate-stays') || pathname?.startsWith('/generate/') || pathname === '/generate' || ['/login', '/signup', '/forgot-password', '/check-email', '/reset-password'].includes(pathname || '')
   
   useEffect(() => {
-    async function getUser() {
-      const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
+    setMounted(true)
+    const supabase = createClient()
+    
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user || null)
+    })
+
+    return () => {
+      subscription.unsubscribe()
     }
-    getUser()
   }, [])
+
+  useEffect(() => {
+    if (!mounted) return
+    const supabase = createClient()
+    const fetchSession = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        setUser(session?.user || null)
+      } catch (err) {
+        console.error("Error getting session:", err)
+      }
+    }
+    fetchSession()
+  }, [pathname, mounted])
   
   if (isHidden) return null
   
@@ -40,8 +59,8 @@ export function Navbar() {
               <ArrowLeft className="h-3.5 w-3.5 text-[var(--gold)]" /> Back to Dashboard
             </Link>
           ) : (
-            <Link href="/" className="font-serif text-xl tracking-wide text-foreground hover:text-[var(--gold)] transition-colors">
-              Karyakram
+            <Link href="/" className="font-serif text-xl tracking-[0.1em] text-foreground hover:text-[var(--gold)] transition-colors">
+              safarnama
             </Link>
           )}
           
@@ -56,7 +75,9 @@ export function Navbar() {
           
           <div className="hidden md:flex items-center gap-4">
             <ThemeToggle />
-            {user ? (
+            {!mounted ? (
+              <div className="h-8 w-20 bg-muted/10 animate-pulse rounded-full" />
+            ) : user ? (
               <div className="relative group">
                 <button className="flex items-center gap-2 text-xs font-medium text-foreground px-2.5 py-1.5 border border-border/50 rounded-full hover:bg-foreground/5 transition-colors">
                   <div className="h-5 w-5 rounded-full bg-[var(--gold)] text-background flex items-center justify-center font-bold text-[10px]">
@@ -99,7 +120,9 @@ export function Navbar() {
               Plan a Trip
             </Link>
             <div className="h-px bg-border/50 w-full" />
-            {user ? (
+            {!mounted ? (
+              <div className="h-8 w-full bg-muted/10 animate-pulse rounded-2xl" />
+            ) : user ? (
               <>
                 <div className="text-xs text-muted-foreground truncate">{user.email}</div>
                 <Link href="/dashboard/profile" onClick={() => setIsOpen(false)} className={`text-xs uppercase tracking-[0.2em] font-medium ${pathname === '/dashboard/profile' ? 'text-[var(--gold)]' : 'text-foreground'}`}>

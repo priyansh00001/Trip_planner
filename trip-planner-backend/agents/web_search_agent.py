@@ -11,12 +11,12 @@ The combined text is fed to the LLM to extract structured facts
 
 from agents.base_agent import BaseAgent
 from core.config import settings
-from langchain_groq import ChatGroq
+from core.llm import get_llm
 import httpx, json, logging
 
 logger = logging.getLogger(__name__)
 
-llm = ChatGroq(api_key=settings.GROQ_API_KEY, model="llama-3.3-70b-versatile", max_tokens=1500)
+llm = get_llm(max_tokens=1500)
 
 
 class WebSearchAgent(BaseAgent):
@@ -53,17 +53,44 @@ class WebSearchAgent(BaseAgent):
 
         # ── 2. Wikipedia REST API (no key, no rate limit for casual use) ─────
         wiki_title = destination.replace(" ", "_")
+        raw["wiki_summary"] = ""
         try:
             async with httpx.AsyncClient(timeout=8) as client:
                 r = await client.get(
                     f"https://en.wikipedia.org/api/rest_v1/page/summary/{wiki_title}",
                     headers={"User-Agent": "TripPlannerBot/1.0 (educational project)"},
                 )
-                if r.status_code == 200:
-                    wiki = r.json()
-                    raw["wiki_summary"] = wiki.get("extract", "")
-                else:
-                    raw["wiki_summary"] = ""
+                if r.status_code == 200 and "application/json" in r.headers.get("Content-Type", ""):
+                    try:
+                        raw["wiki_summary"] = r.json().get("extract", "")
+                    except (json.JSONDecodeError, ValueError):
+                        pass
+
+                # If direct lookup failed, search query fallback
+                if not raw["wiki_summary"]:
+                    search_r = await client.get(
+                        "https://en.wikipedia.org/w/api.php",
+                        params={
+                            "action": "query",
+                            "list": "search",
+                            "srsearch": f"{destination} tourism India travel",
+                            "format": "json",
+                            "srlimit": 1,
+                        },
+                    )
+                    if search_r.status_code == 200 and "application/json" in search_r.headers.get("Content-Type", ""):
+                        try:
+                            results = search_r.json().get("query", {}).get("search", [])
+                            if results:
+                                top_title = results[0]["title"].replace(" ", "_")
+                                r2 = await client.get(
+                                    f"https://en.wikipedia.org/api/rest_v1/page/summary/{top_title}",
+                                    headers={"User-Agent": "TripPlannerBot/1.0 (educational project)"},
+                                )
+                                if r2.status_code == 200 and "application/json" in r2.headers.get("Content-Type", ""):
+                                    raw["wiki_summary"] = r2.json().get("extract", "")
+                        except (json.JSONDecodeError, ValueError):
+                            pass
         except Exception as e:
             logger.warning(f"WebSearchAgent: Wikipedia failed — {e}")
             raw["wiki_summary"] = ""

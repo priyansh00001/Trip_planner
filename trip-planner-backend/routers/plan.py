@@ -9,7 +9,6 @@ import json, asyncio, os
 
 router = APIRouter()
 
-
 # Human-readable status messages
 NODE_STATUS_MESSAGES = {
     "retriever": "Loading destination data...",
@@ -23,6 +22,10 @@ NODE_STATUS_MESSAGES = {
     "assemble": "Finalizing your trip...",
 }
 
+# ── Duplicate request guard ──────────────────────────────────────────────────
+# Prevents the same trip request from running the full LLM pipeline twice
+# simultaneously (e.g. React StrictMode double-invoke or frontend retry).
+_in_flight: set[str] = set()
 
 from core.rate_limit import limiter
 
@@ -34,11 +37,11 @@ async def plan_trip(
     x_internal_token: str | None = Header(None, alias="X-Internal-Token"),
 ):
     # Validate internal token when configured
-    # This prevents direct internet access to the expensive LLM pipeline.
     expected_token = os.environ.get("INTERNAL_API_TOKEN", "")
     if expected_token and x_internal_token != expected_token:
         raise HTTPException(status_code=403, detail="Forbidden")
-    # Check vector store cache first
+
+    # ── Check vector store cache first ──────────────────────────────────────
     days = (
         (lambda a, b: abs((
             __import__("datetime").date.fromisoformat(b) -
@@ -46,55 +49,71 @@ async def plan_trip(
         ).days))(req.start_date, req.end_date)
     )
     cached = trip_store.search(req.destination, req.style, days)
-    if cached:
+    if cached and isinstance(cached, dict) and cached.get("days"):
         async def cached_stream():
             yield {"event": "status", "data": json.dumps({"agent": "cache", "status": "hit", "message": "Loaded from cache"})}
             yield {"event": "result", "data": json.dumps(cached)}
         return EventSourceResponse(cached_stream())
 
+    # ── Duplicate in-flight request guard ───────────────────────────────────
+    request_key = f"{req.destination}:{req.start_date}:{req.end_date}:{req.travelers}"
+    if request_key in _in_flight:
+        raise HTTPException(status_code=429, detail="A duplicate request is already in progress. Please wait.")
+    _in_flight.add(request_key)
+
     async def event_stream():
-        budget_inr = int(req.budget_usd * 83)
-        transport_cost = req.transport_cost_inr or 0
-        remaining_budget = budget_inr - (transport_cost * 2)
-        req.remaining_budget_inr = remaining_budget
+        try:
+            budget_inr = int(req.budget_usd * 83)
+            transport_cost = req.transport_cost_inr or 0
+            remaining_budget = budget_inr - (transport_cost * 2)
+            req.remaining_budget_inr = remaining_budget
 
-        initial_state: TripState = {
-            "request": req,
-            "origin_city": req.origin_city,
-            "selected_transport": req.selected_transport,
-            "transport_cost_inr": transport_cost,
-            "remaining_budget_inr": remaining_budget,
-            "weather": None, "flights": None,
-            "places": None, "currency": None,
-            "web_search": None, "hotels": None,
-            "itinerary": None, "errors": [], "final_plan": None,
-            # RAG pipeline fields
-            "retrieved_context": None,
-            "budget_breakdown": None,
-            "warnings": [],
-            "validation_report": None,
-            "data_freshness": None,
-        }
-        yield {"event": "status", "data": json.dumps({"agent": "orchestrator", "status": "started", "message": "Starting trip planning..."})}
+            initial_state: TripState = {
+                "request": req,
+                "origin_city": req.origin_city,
+                "selected_transport": req.selected_transport,
+                "transport_cost_inr": transport_cost,
+                "remaining_budget_inr": remaining_budget,
+                "weather": None, "flights": None,
+                "places": None, "currency": None,
+                "web_search": None, "hotels": None,
+                "itinerary": None, "errors": [], "final_plan": None,
+                # RAG pipeline fields
+                "retrieved_context": None,
+                "budget_breakdown": None,
+                "warnings": [],
+                "validation_report": None,
+                "data_freshness": None,
+            }
 
-        async for chunk in trip_graph.astream(initial_state):
-            node_name = list(chunk.keys())[0]
-            message = NODE_STATUS_MESSAGES.get(node_name, f"Running {node_name}...")
-            yield {"event": "status", "data": json.dumps({"agent": node_name, "status": "done", "message": message})}
-            await asyncio.sleep(0)
+            yield {"event": "status", "data": json.dumps({"agent": "orchestrator", "status": "started", "message": "Starting trip planning..."})}
 
-        # Get final state
-        final = await trip_graph.ainvoke(initial_state)
-        plan = final.get("final_plan", {})
+            # Accumulate state from stream chunks instead of re-running the graph
+            accumulated_state = dict(initial_state)
+            async for chunk in trip_graph.astream(initial_state):
+                node_name = list(chunk.keys())[0]
+                # Merge each node's output into the accumulated state
+                accumulated_state.update(chunk[node_name])
+                message = NODE_STATUS_MESSAGES.get(node_name, f"Running {node_name}...")
+                yield {"event": "status", "data": json.dumps({"agent": node_name, "status": "done", "message": message})}
+                await asyncio.sleep(0)
 
-        # Add data_freshness from final state
-        data_freshness = final.get("data_freshness")
-        if data_freshness:
-            plan["data_freshness"] = data_freshness
+            # Extract final_plan from the accumulated state (no second graph run!)
+            plan = accumulated_state.get("final_plan", {})
 
-        # Save to vector store for future cache hits
-        trip_store.add_trip(req.destination, req.style, days, plan)
+            # Add data_freshness from accumulated state
+            data_freshness = accumulated_state.get("data_freshness")
+            if data_freshness:
+                plan["data_freshness"] = data_freshness
 
-        yield {"event": "result", "data": json.dumps(plan)}
+            # Save to vector store for future cache hits (only if plan has valid days)
+            if isinstance(plan, dict) and plan.get("days"):
+                trip_store.add_trip(req.destination, req.style, days, plan)
+
+            yield {"event": "result", "data": json.dumps(plan)}
+
+        finally:
+            # Always release the in-flight lock, even if an exception occurs
+            _in_flight.discard(request_key)
 
     return EventSourceResponse(event_stream())

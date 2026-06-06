@@ -139,8 +139,26 @@ export default function TripMap({ plan }: TripMapProps) {
       })
     })
 
-    if (plan.confirmed_stay && plan.confirmed_stay.lat) {
+    // Calculate centroid of activity coordinates to sanity-check the stay pin
+    let activityCentroid: [number, number] | null = null
+    if (allCoords.length > 0) {
+      const avgLat = allCoords.reduce((sum, c) => sum + c[0], 0) / allCoords.length
+      const avgLng = allCoords.reduce((sum, c) => sum + c[1], 0) / allCoords.length
+      activityCentroid = [avgLat, avgLng]
+    }
+
+    // Validate stay coordinates — if they're >500 km from activity centroid, they're bad data
+    function isStayCoordValid(stayLat: number, stayLng: number): boolean {
+      if (!activityCentroid) return true // no activities to compare against, trust the stay
+      const dist = haversineKm(activityCentroid[0], activityCentroid[1], stayLat, stayLng)
+      return dist < 500
+    }
+
+    if (plan.confirmed_stay && plan.confirmed_stay.lat && isStayCoordValid(plan.confirmed_stay.lat, plan.confirmed_stay.lng)) {
       allCoords.push([plan.confirmed_stay.lat, plan.confirmed_stay.lng])
+    } else if (plan.confirmed_stay && plan.confirmed_stay.lat && !isStayCoordValid(plan.confirmed_stay.lat, plan.confirmed_stay.lng)) {
+      // Bad stay coordinates — use centroid so the home pin still shows in the right city
+      if (activityCentroid) allCoords.push(activityCentroid)
     } else {
       plan.recommendedStays?.forEach((stay: any) => {
         if (stay.lat && stay.lng) allCoords.push([stay.lat, stay.lng])
@@ -164,7 +182,12 @@ export default function TripMap({ plan }: TripMapProps) {
     // Add stay markers
     if (plan.confirmed_stay && plan.confirmed_stay.lat) {
       const stay = plan.confirmed_stay
-      L.marker([stay.lat, stay.lng], { icon: createHomeIcon() })
+      // Use validated coordinates — fall back to activity centroid if stored coords are bad
+      const stayCoord: [number, number] = isStayCoordValid(stay.lat, stay.lng)
+        ? [stay.lat, stay.lng]
+        : activityCentroid ?? [stay.lat, stay.lng]
+
+      L.marker(stayCoord, { icon: createHomeIcon() })
         .addTo(map)
         .bindPopup(`
           <div style="font-family: system-ui; min-width: 180px;">
@@ -189,13 +212,16 @@ export default function TripMap({ plan }: TripMapProps) {
     }
 
     // Get primary stay coordinates for distance calculations
-    let primaryStay = plan.recommendedStays?.[0]
+    // Use validated coords — if confirmed_stay has bad lat/lng, fall back to activity centroid
+    let stayLatLng: L.LatLng | null = null
     if (plan.confirmed_stay && plan.confirmed_stay.lat) {
-      primaryStay = plan.confirmed_stay
+      const validCoord = isStayCoordValid(plan.confirmed_stay.lat, plan.confirmed_stay.lng)
+        ? [plan.confirmed_stay.lat, plan.confirmed_stay.lng] as [number, number]
+        : activityCentroid
+      if (validCoord) stayLatLng = L.latLng(validCoord[0], validCoord[1])
+    } else if (plan.recommendedStays?.[0]?.lat && plan.recommendedStays?.[0]?.lng) {
+      stayLatLng = L.latLng(plan.recommendedStays[0].lat, plan.recommendedStays[0].lng)
     }
-    const stayLatLng = (primaryStay?.lat && primaryStay?.lng)  
-      ? L.latLng(primaryStay.lat, primaryStay.lng) 
-      : null
 
     // Add activity markers grouped by day
     plan.days?.forEach((day: any) => {

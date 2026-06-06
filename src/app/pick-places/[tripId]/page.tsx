@@ -347,14 +347,34 @@ export default function PickPlacesPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <div className="max-w-md text-center p-10 border border-border/50">
-          <AlertCircle className="h-10 w-10 text-destructive mx-auto mb-4" />
-          <h2 className="font-serif text-2xl mb-2">Something went wrong</h2>
-          <p className="text-sm text-muted-foreground mb-6">{error}</p>
-          <button onClick={() => router.push('/dashboard')} className="text-[10px] uppercase tracking-[0.2em] font-medium px-6 py-3 bg-foreground text-background">
-            Back to Dashboard
-          </button>
+      <div className="min-h-screen flex flex-col justify-center items-center py-12 px-6 relative w-full">
+        {/* Atmospheric background watermark */}
+        <div className="fixed inset-0 -z-10">
+          <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=2000&auto=format&fit=crop')] bg-cover bg-center opacity-[0.08] dark:opacity-[0.14]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/40 via-transparent to-background" />
+        </div>
+
+        {/* Main Glassmorphic Card */}
+        <div className="w-full max-w-md bg-card/75 backdrop-blur-2xl border border-border/40 rounded-[32px] p-8 md:p-12 shadow-2xl shadow-black/10 text-center font-sans">
+          <div className="flex items-center justify-center gap-2 mb-6">
+            <AlertCircle className="h-10 w-10 text-destructive" />
+          </div>
+          <h2 className="font-serif text-3xl tracking-tight mb-4">Something went wrong</h2>
+          <p className="text-xs text-muted-foreground/80 leading-relaxed mb-8">{error}</p>
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => window.location.reload()}
+              className="w-full flex items-center justify-center gap-2 rounded-full py-4 text-xs font-bold uppercase tracking-[0.2em] bg-[var(--gold)] text-background hover:bg-[var(--gold)]/90 shadow-lg shadow-[var(--gold)]/10 hover:shadow-[var(--gold)]/20 transition-all cursor-pointer font-sans"
+            >
+              Retry
+            </button>
+            <button
+              onClick={() => router.push('/dashboard')}
+              className="w-full flex items-center justify-center gap-2 rounded-full py-4 text-xs font-bold uppercase tracking-[0.2em] border border-border/60 hover:bg-muted/50 transition-colors cursor-pointer text-foreground font-sans"
+            >
+              Back to Dashboard
+            </button>
+          </div>
         </div>
       </div>
     )

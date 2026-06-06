@@ -1,3 +1,5 @@
+
+
 # IMPLEMENTATION NOTE:
 # Itinerary node - builds day-by-day travel plan using RAG context.
 # CRITICAL: Uses provided places/hotels only, never invents data.
@@ -5,13 +7,15 @@
 
 import json
 import logging
+import asyncio
+import re
 from datetime import datetime
-from langchain_groq import ChatGroq
 from core.config import settings
+from core.llm import get_llm
 
 logger = logging.getLogger(__name__)
 
-llm = ChatGroq(api_key=settings.GROQ_API_KEY, model="llama-3.3-70b-versatile")
+llm = get_llm()
 
 
 async def itinerary_node(state: dict) -> dict:
@@ -123,7 +127,13 @@ MUST-INCLUDE PLACES (The traveler personally picked these — they MUST appear i
 
 You must distribute these selected places logically across the {n_days} days of the itinerary, and fill in the rest of the day with other highly rated places from the retrieved context or general knowledge."""
     else:
-        selected_places_context = "Select the best places from the context to plan a memorable trip."
+        selected_places_context = (
+            "No specific places were selected by the traveller. "
+            "Use your expert knowledge of this destination to choose the BEST real places — "
+            "famous landmarks, top-rated cafes, must-see beaches, hidden gems — "
+            "and build a complete, memorable itinerary. "
+            "Supplement any provided context with your general knowledge freely."
+        )
 
     user_prompt = f"""Destination: {req.destination}
 Dates: {req.start_date} to {req.end_date} ({n_days} days)
@@ -167,30 +177,148 @@ Use your best judgment for the destination.
 
 Build the day-by-day itinerary JSON matching the exact schema."""
 
+    # ── Invoke LLM with retry on Groq 429 rate limit ────────────────────────
+    response = None
+    for attempt in range(3):
+        try:
+            response = await llm.ainvoke([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ], max_tokens=4096)
+            break  # success — exit retry loop
+        except Exception as e:
+            if "429" in str(e) and attempt < 2:
+                wait = 6 * (attempt + 1)  # 6s, then 12s
+                logger.warning(f"Groq rate limited, retrying in {wait}s... (attempt {attempt + 1}/3)")
+                await asyncio.sleep(wait)
+            else:
+                logger.error(f"Itinerary LLM call failed after retries: {e}")
+                fallback = _build_fallback_itinerary(req, n_days, budget_inr, retrieved, selected_places)
+                return {
+                    "itinerary": fallback,
+                    "warnings": state.get("warnings", []) + [f"LLM failed, using fallback itinerary: {e}"]
+                }
+
+    # ── Parse JSON response ──────────────────────────────────────────────────
     try:
-        response = await llm.ainvoke([
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ])
-
         content = response.content.strip()
+        logger.info(f"Itinerary LLM raw response length: {len(content)} chars")
 
-        # Parse JSON
-        import re
+        # Strip markdown fences if present
         json_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", content)
         if json_match:
             content = json_match.group(1)
 
         itinerary = json.loads(content.strip())
 
+        # Validate that the parsed JSON actually has a 'days' array
+        if not itinerary.get("days") or not isinstance(itinerary["days"], list) or len(itinerary["days"]) == 0:
+            logger.warning("LLM returned valid JSON but missing 'days' array — using fallback")
+            fallback = _build_fallback_itinerary(req, n_days, budget_inr, retrieved, selected_places)
+            return {
+                "itinerary": fallback,
+                "warnings": state.get("warnings", []) + ["LLM returned incomplete schema, using fallback"]
+            }
+
         return {"itinerary": itinerary}
 
     except json.JSONDecodeError as e:
         logger.error(f"Itinerary JSON parse failed: {e}")
+        logger.error(f"Raw LLM content (first 500 chars): {response.content[:500]}")
+        fallback = _build_fallback_itinerary(req, n_days, budget_inr, retrieved, selected_places)
         return {
-            "itinerary": {"raw": response.content, "parseError": str(e)},
-            "warnings": state.get("warnings", []) + ["Itinerary parsing failed"]
+            "itinerary": fallback,
+            "warnings": state.get("warnings", []) + [f"Itinerary JSON parsing failed, using fallback: {e}"]
         }
     except Exception as e:
-        logger.error(f"Itinerary node failed: {e}")
-        return {"itinerary": {"error": str(e)}}
+        logger.error(f"Itinerary node unexpected error: {e}")
+        fallback = _build_fallback_itinerary(req, n_days, budget_inr, retrieved, selected_places)
+        return {
+            "itinerary": fallback,
+            "warnings": state.get("warnings", []) + [f"Itinerary generation error, using fallback: {e}"]
+        }
+
+
+def _build_fallback_itinerary(req, n_days: int, budget_inr: int, retrieved: dict | None, selected_places: list) -> dict:
+    """
+    Build a guaranteed-valid itinerary from available data WITHOUT calling the LLM.
+    This ensures the user always gets a plan with a proper 'days' array, even if
+    Groq is down, rate-limited, or returns garbage JSON.
+    """
+    destination = req.destination
+
+    # Collect all available places from selected_places + retrieved context
+    all_places = list(selected_places or [])
+    if retrieved and retrieved.get("places"):
+        for place in retrieved["places"]:
+            # Avoid duplicates by name
+            existing_names = {p.get("name", "").lower() for p in all_places}
+            if place.get("name", "").lower() not in existing_names:
+                all_places.append(place)
+
+    # Build days
+    days = []
+    place_idx = 0
+    time_slots = ["Morning", "Afternoon", "Evening"]
+
+    for day_num in range(1, n_days + 1):
+        activities = []
+        for slot in time_slots:
+            if place_idx < len(all_places):
+                place = all_places[place_idx]
+                place_idx += 1
+                activities.append({
+                    "time": slot,
+                    "name": place.get("name", f"{destination} Attraction"),
+                    "category": place.get("category", "Landmark"),
+                    "rating": place.get("rating") or 4.0,
+                    "description": place.get("description", f"Visit {place.get('name', 'this spot')} in {destination}"),
+                    "whyVisit": place.get("whyVisit", "A must-see destination highlight"),
+                    "signatureDish": place.get("signatureDish", None),
+                    "proTip": place.get("proTip", "Check local timings before visiting"),
+                    "indoorAlternative": None,
+                    "costEstimate": place.get("costEstimate", "₹200"),
+                    "icon": "MapPin",
+                    "lat": place.get("lat") or place.get("latitude") or 0,
+                    "lng": place.get("lng") or place.get("longitude") or 0,
+                })
+            else:
+                # Filler activity when we run out of known places
+                activities.append({
+                    "time": slot,
+                    "name": f"Explore {destination}",
+                    "category": "Exploration",
+                    "rating": 4.0,
+                    "description": f"Free time to explore {destination} at your own pace",
+                    "whyVisit": "Discover hidden gems and local life",
+                    "signatureDish": None,
+                    "proTip": "Ask locals for their favorite spots",
+                    "indoorAlternative": None,
+                    "costEstimate": "₹0",
+                    "icon": "Compass",
+                    "lat": 0,
+                    "lng": 0,
+                })
+
+        days.append({
+            "dayNumber": day_num,
+            "theme": f"Day {day_num} in {destination}",
+            "activities": activities,
+        })
+
+    return {
+        "tripTitle": f"Exploring {destination}",
+        "destination": destination,
+        "estimatedCost": f"₹{budget_inr:,}",
+        "highlights": [f"Explore {destination}", "Local food trail", "Cultural immersion"],
+        "bestTimeToVisit": "October – March",
+        "streetFood": [
+            {"name": "Local Street Food", "location_hint": "Near main market", "description": "Try the local specialties"},
+        ],
+        "localTips": {
+            "etiquette": ["Dress modestly at religious sites", "Remove shoes before entering temples"],
+            "scamsToAvoid": ["Avoid unlicensed tour guides", "Negotiate auto-rickshaw fares beforehand"],
+        },
+        "days": days,
+        "_fallback": True,  # Flag so frontend can optionally show "AI-lite" badge
+    }

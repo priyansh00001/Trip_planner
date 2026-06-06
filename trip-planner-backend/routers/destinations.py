@@ -170,9 +170,16 @@ async def get_destination_detail(slug: str):
     ).order("rating", desc=True).execute()
     hotels = [h for h in (hotels_response.data or []) if not h.get("is_stale", False)]
 
+    # Auto-scrape hotels if destination exists but has none
+    if not hotels:
+        import asyncio
+        from scrapers.on_demand import OnDemandScraper
+        on_demand = OnDemandScraper()
+        asyncio.create_task(on_demand._background_scrape(destination))
+
     # Get upcoming events (next 90 days)
     now = datetime.utcnow()
-    ninety_days = now.replace(day=90)
+    ninety_days = now + timedelta(days=90)
     events_response = db.table("local_events").select("*").eq(
         "destination_id", destination_id
     ).execute()

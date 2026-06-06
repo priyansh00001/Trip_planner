@@ -51,7 +51,7 @@ export default function LoginPage() {
         <div className="text-center mb-10">
           <div className="flex items-center justify-center gap-2 mb-4">
             <MapPin className="h-6 w-6 text-[var(--gold)]" />
-            <span className="font-serif text-2xl tracking-tight text-foreground">Karyakram</span>
+            <span className="font-serif text-2xl tracking-[0.15em] text-foreground">safarnama</span>
           </div>
           <h1 className="font-serif text-3xl tracking-tight">Welcome back</h1>
           <p className="text-muted-foreground/80 text-xs mt-2 font-sans">

@@ -19,7 +19,7 @@ const playfair = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: "AI Trip Planner | Plan your perfect journey",
+  title: "safarnama | AI Trip Planner",
   description: "Generate complete, personalized travel plans with AI. Find stays, hidden gems, and local food spots in seconds.",
 };
 

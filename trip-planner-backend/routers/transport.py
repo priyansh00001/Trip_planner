@@ -17,7 +17,9 @@ class TriggerRequest(BaseModel):
     origin: str
     destination: str
 
+
 async def bg_scrape_task(origin: str, destination: str):
+    """Background task: scrape live transport data and save to DB."""
     origin_slug = slugify(origin)
     destination_slug = slugify(destination)
     try:
@@ -31,7 +33,7 @@ async def bg_scrape_task(origin: str, destination: str):
 
         scraper = TransportScraper()
         records = await scraper._scrape_pair(origin, destination)
-        
+
         # Save to DB
         await scraper.save_to_db(records, destination_slug)
         logger.info(f"Background scrape for {origin} -> {destination} finished. Saved {len(records)} records.")
@@ -43,6 +45,7 @@ async def bg_scrape_task(origin: str, destination: str):
             "scrape_status": "failed",
             "last_scraped": datetime.now(timezone.utc).isoformat()
         }, on_conflict="origin_slug,destination_slug").execute()
+
 
 @router.get("/transport", response_model=TransportSearchResponse)
 async def get_transport(
@@ -60,9 +63,9 @@ async def get_transport(
                   .eq("origin_slug", origin_slug)\
                   .eq("destination_slug", destination_slug)\
                   .execute()
-    
+
     index_entry = index_res.data[0] if index_res.data else None
-    
+
     is_stale = True
     scraping_in_progress = False
     data_freshness = None
@@ -76,31 +79,43 @@ async def get_transport(
             # Fresh if scraped within last 12 hours
             if datetime.now(timezone.utc) - last_scraped < timedelta(hours=12) and status == "done":
                 is_stale = False
-        
+
         if status == "scraping":
             scraping_in_progress = True
-            is_stale = False # Don't fire another if already scraping
+            is_stale = False  # Don't fire another if already scraping
 
-    # 2. Fetch existing transport options
+    # 2. Fetch existing transport options from DB
     options_res = db.table("transport_options")\
                     .select("*")\
                     .eq("origin_slug", origin_slug)\
                     .eq("destination_slug", destination_slug)\
                     .order("price_min_inr", desc=False)\
                     .execute()
-    
+
     records = options_res.data or []
 
-    # If empty or stale, and not currently scraping, trigger background scraping
-    if (not records or is_stale) and not scraping_in_progress:
-        scraping_in_progress = True
-        if background_tasks:
-            background_tasks.add_task(bg_scrape_task, origin, destination)
-        else:
-            # Fallback if background_tasks is somehow None
-            asyncio.create_task(bg_scrape_task(origin, destination))
+    # 3. Determine data_source based on DB records
+    has_live_data = any(r.get("source") not in ("estimated", None, "") for r in records)
+    has_any_data = len(records) > 0
 
-    # Group records by mode
+    # 4. If DB is empty or stale, generate instant estimates + trigger background scrape
+    if not has_any_data or is_stale:
+        if not has_any_data:
+            # No data at all: generate estimates synchronously for instant response
+            scraper = TransportScraper()
+            estimates = await scraper._estimate_all_modes(origin, destination)
+            records = estimates
+            logger.info(f"Generated {len(estimates)} instant estimates for {origin}->{destination}")
+
+        # Trigger background scrape (if not already scraping)
+        if not scraping_in_progress:
+            scraping_in_progress = True
+            if background_tasks:
+                background_tasks.add_task(bg_scrape_task, origin, destination)
+            else:
+                asyncio.create_task(bg_scrape_task(origin, destination))
+
+    # 5. Group records by mode and determine overall data_source
     grouped_options: Dict[str, List[TransportOption]] = {
         "flight": [],
         "train": [],
@@ -111,6 +126,15 @@ async def get_transport(
     for r in records:
         mode = r.get("mode")
         if mode in grouped_options:
+            source = r.get("source", "estimated")
+            # Determine per-option data_source
+            if source in ("ixigo", "redbus"):
+                opt_data_source = "live"
+            elif source == "estimated":
+                opt_data_source = "estimated"
+            else:
+                opt_data_source = "typical"
+
             grouped_options[mode].append(TransportOption(
                 mode=mode,
                 operator=r.get("operator") or "",
@@ -120,13 +144,27 @@ async def get_transport(
                 departure_times=r.get("departure_times") or [],
                 frequency=r.get("frequency") or "",
                 booking_url=r.get("booking_url") or "",
-                source=r.get("source") or "",
-                data_freshness=r.get("scraped_at") or ""
+                source=source,
+                data_freshness=r.get("scraped_at") or "",
+                data_source=opt_data_source,
             ))
 
+    # 6. Determine overall response data_source
+    if has_live_data:
+        overall_data_source = "live"
+    elif has_any_data and not is_stale:
+        overall_data_source = "typical"
+    else:
+        overall_data_source = "estimated"
+
+    # 7. Build message
     message = ""
-    if scraping_in_progress:
-        message = "Finding fresh transport options in background..."
+    if scraping_in_progress and overall_data_source == "estimated":
+        message = "⚡ Fetching live prices... Estimates shown below."
+    elif scraping_in_progress:
+        message = "Refreshing transport data in background..."
+    elif overall_data_source == "estimated":
+        message = "📊 Showing typical fare ranges. Check booking sites for exact prices."
 
     return TransportSearchResponse(
         origin=origin,
@@ -134,8 +172,10 @@ async def get_transport(
         options=grouped_options,
         scraping_in_progress=scraping_in_progress,
         data_freshness=data_freshness,
-        message=message
+        message=message,
+        data_source=overall_data_source,
     )
+
 
 @router.post("/transport/trigger", status_code=202)
 async def trigger_transport(
@@ -147,6 +187,6 @@ async def trigger_transport(
     expected_secret = os.environ.get("ADMIN_SECRET", "")
     if not expected_secret or x_admin_secret != expected_secret:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    
+
     background_tasks.add_task(bg_scrape_task, body.origin, body.destination)
     return {"message": "Scraping triggered successfully"}

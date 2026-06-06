@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { callAI, parseAIJson } from '@/lib/ai'
 import { rateLimit } from '@/lib/rate-limit'
+import { buildCacheKey, getCachedAIResponse, setCachedAIResponse } from '@/lib/ai-cache'
 
 /**
  * /api/places/search
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'City is required' }, { status: 400 })
   }
 
-  const BACKEND = process.env.PYTHON_BACKEND_URL ?? "http://localhost:8000";
+  const BACKEND = process.env.PYTHON_BACKEND_URL ?? "http://127.0.0.1:8000";
   const citySlug = city.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
   let places: any[] = []
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
 
   // Step 1: Try fetching authentic scraped data from our FastAPI backend
   try {
-    const res = await fetch(`${BACKEND}/api/destinations/${citySlug}`);
+    const res = await fetch(`${BACKEND}/api/destinations/${citySlug}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       const rawPlaces = data.places || [];
@@ -70,6 +71,15 @@ export async function GET(request: Request) {
 
   // Step 2: Fallback to AI if no scraped places are found
   if (places.length === 0) {
+    // Step 2a: Check AI cache first
+    const cacheKey = buildCacheKey('places', city, category)
+    const cached = await getCachedAIResponse(cacheKey)
+    if (cached?.places) {
+      console.log(`[AI-Cache] ✅ HIT for places: ${cacheKey}`)
+      places = cached.places
+      source = 'ai-cache'
+    } else {
+      console.log(`[AI-Cache] MISS: ${cacheKey} — calling AI providers...`)
     // Category → AI prompt mapping
     const categoryPrompts: Record<string, string> = {
       landmarks: `famous tourist attractions, monuments, and landmarks in ${city}`,
@@ -122,12 +132,16 @@ Return ONLY valid JSON:
         const parsed = parseAIJson(content)
         if (parsed?.places) {
           places = parsed.places
-          source = 'ai';
+          source = 'ai'
+
+          // Step 2b: Save to cache (fire-and-forget)
+          setCachedAIResponse(cacheKey, 'places-search', city, parsed, provider, 7)
         }
       }
     } catch (aiErr) {
       console.error("AI Fallback failed:", aiErr);
     }
+    } // end cache-miss else block
   }
 
   if (places.length === 0) {

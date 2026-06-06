@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     OPENTRIPMAP_API_KEY: str = ""     # free tier: opentripmap.io
     NEWSAPI_KEY: str = ""             # newsapi.org for travel news
     ADMIN_SECRET: str = ""             # For admin API endpoints
+    GOOGLE_GEMINI_API_KEY: str = ""   # Fallback LLM key
     SUPABASE_URL: str
     SUPABASE_KEY: str
     NEXT_JS_ORIGIN: str = "http://localhost:3000"

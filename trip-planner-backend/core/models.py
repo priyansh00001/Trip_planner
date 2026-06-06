@@ -27,6 +27,7 @@ class TransportOption(BaseModel):
     booking_url: str = ""
     source: str
     data_freshness: str = ""
+    data_source: str = ""  # "estimated" | "live" | "typical"
 
 class TransportSearchResponse(BaseModel):
     origin: str
@@ -35,6 +36,7 @@ class TransportSearchResponse(BaseModel):
     scraping_in_progress: bool
     data_freshness: Optional[str] = None
     message: str = ""
+    data_source: str = ""  # "estimated" | "live" | "typical"
 
 class AgentResult(BaseModel):
     agent: str

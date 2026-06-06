@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS trips (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
     user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
     destination TEXT NOT NULL,
+    origin_city TEXT,
     duration_days INTEGER NOT NULL,
     budget_range TEXT NOT NULL,
     preference TEXT,

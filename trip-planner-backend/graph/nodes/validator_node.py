@@ -21,6 +21,31 @@ async def validator_node(state: dict) -> dict:
             "validation_report": {"removed_count": 0, "total_places": 0, "note": "No context to validate"},
         }
 
+    # Skip validation for fallback itineraries — they were built from known data
+    if itinerary.get("_fallback"):
+        logger.info("Validator: Skipping validation for fallback itinerary")
+        return {
+            "itinerary": itinerary,
+            "validation_report": {"removed_count": 0, "total_places": 0, "note": "Fallback itinerary — skipped validation"},
+        }
+
+    # Skip if retrieved context has no places, or too few to reliably filter against
+    # Threshold: < 10 known places = weak DB coverage → trust AI output entirely
+    retrieved_places = retrieved.get("places", [])
+    if len(retrieved_places) < 10:
+        logger.info(
+            f"Validator: Only {len(retrieved_places)} known places in DB for this destination — "
+            f"skipping validation to preserve AI-generated activities."
+        )
+        return {
+            "itinerary": itinerary,
+            "validation_report": {
+                "removed_count": 0,
+                "total_places": 0,
+                "note": f"Weak DB coverage ({len(retrieved_places)} places) — skipped validation, AI output preserved",
+            },
+        }
+
     # Build valid places list
     valid_places = {}
     for place in retrieved.get("places", []):

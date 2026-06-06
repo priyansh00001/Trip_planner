@@ -44,11 +44,15 @@ async def budget_node(state: dict) -> dict:
     if hotel_cost == 0:
         # Use cheapest hotel from retrieved context
         if retrieved and retrieved.get("hotels"):
-            cheapest = min(
-                retrieved["hotels"],
-                key=lambda h: h.get("price_min_inr", 999999)
-            )
-            hotel_cost = cheapest.get("price_min_inr", 0) * n_days
+            valid_hotels = [h for h in retrieved["hotels"] if h.get("price_min_inr") is not None]
+            if valid_hotels:
+                cheapest = min(
+                    valid_hotels,
+                    key=lambda h: h.get("price_min_inr", 999999)
+                )
+                hotel_cost = (cheapest.get("price_min_inr") or 0) * n_days
+            else:
+                hotel_cost = 2000 * n_days
 
     # Estimate entry fees
     entry_fees = 0

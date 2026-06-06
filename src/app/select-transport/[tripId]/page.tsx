@@ -22,12 +22,15 @@ type TransportOption = {
   booking_url?: string
   source?: string
   scraped_at?: string
+  data_source?: string  // "estimated" | "live" | "typical"
 }
 
 type TransportData = {
   origin: string
   destination: string
   scraping_in_progress: boolean
+  data_source?: string  // "estimated" | "live" | "typical"
+  message?: string
   options: {
     flight: TransportOption[]
     train: TransportOption[]
@@ -191,17 +194,34 @@ export default function SelectTransportPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <div className="max-w-md text-center p-10 border border-border/50 bg-card">
-          <AlertCircle className="h-10 w-10 text-destructive mx-auto mb-4" />
-          <h2 className="font-serif text-2xl mb-2">Something went wrong</h2>
-          <p className="text-sm text-muted-foreground mb-6">{error}</p>
-          <button
-            onClick={() => router.push('/trip-input')}
-            className="text-[10px] uppercase tracking-[0.2em] font-bold px-6 py-3 bg-foreground text-background hover:bg-foreground/90 transition-all cursor-pointer"
-          >
-            Go Back
-          </button>
+      <div className="min-h-screen flex flex-col justify-center items-center py-12 px-6 relative w-full">
+        {/* Atmospheric background watermark */}
+        <div className="fixed inset-0 -z-10">
+          <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1469854523086-cc02fe5d8800?q=80&w=2000&auto=format&fit=crop')] bg-cover bg-center opacity-[0.08] dark:opacity-[0.14]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/40 via-transparent to-background" />
+        </div>
+
+        {/* Main Glassmorphic Card */}
+        <div className="w-full max-w-md bg-card/75 backdrop-blur-2xl border border-border/40 rounded-[32px] p-8 md:p-12 shadow-2xl shadow-black/10 text-center font-sans">
+          <div className="flex items-center justify-center gap-2 mb-6">
+            <AlertCircle className="h-10 w-10 text-destructive" />
+          </div>
+          <h2 className="font-serif text-3xl tracking-tight mb-4">Something went wrong</h2>
+          <p className="text-xs text-muted-foreground/80 leading-relaxed mb-8">{error}</p>
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => window.location.reload()}
+              className="w-full flex items-center justify-center gap-2 rounded-full py-4 text-xs font-bold uppercase tracking-[0.2em] bg-[var(--gold)] text-background hover:bg-[var(--gold)]/90 shadow-lg shadow-[var(--gold)]/10 hover:shadow-[var(--gold)]/20 transition-all cursor-pointer font-sans"
+            >
+              Retry
+            </button>
+            <button
+              onClick={() => router.push('/trip-input')}
+              className="w-full flex items-center justify-center gap-2 rounded-full py-4 text-xs font-bold uppercase tracking-[0.2em] border border-border/60 hover:bg-muted/50 transition-colors cursor-pointer text-foreground font-sans"
+            >
+              Go Back
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -277,10 +297,16 @@ export default function SelectTransportPage() {
       </div>
 
       {/* Scraper Status Notification */}
-      {polling && (
-        <div className="bg-[var(--gold)]/10 border-b border-[var(--gold)]/20 py-3 px-6 text-center text-xs font-serif text-[var(--gold)] flex items-center justify-center gap-3">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Checking real-time schedules and prices... Options will dynamically update below.
+      {transportData?.message && (
+        <div className={`border-b py-3 px-6 text-center text-xs font-serif flex items-center justify-center gap-3 ${
+          polling
+            ? "bg-[var(--gold)]/10 border-[var(--gold)]/20 text-[var(--gold)]"
+            : transportData.data_source === "estimated"
+              ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
+              : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+        }`}>
+          {polling && <Loader2 className="h-4 w-4 animate-spin" />}
+          {transportData.message}
         </div>
       )}
 
@@ -325,10 +351,10 @@ export default function SelectTransportPage() {
               exit={{ opacity: 0, y: -10 }}
               className="text-center py-20 border border-dashed border-border/30 rounded-3xl bg-card/10 backdrop-blur-sm"
             >
-              <RefreshCw className="h-8 w-8 text-muted-foreground/30 mx-auto mb-4 animate-spin-slow" />
-              <h3 className="font-serif text-lg text-muted-foreground mb-1">Searching for Options</h3>
+              <AlertCircle className="h-8 w-8 text-muted-foreground/30 mx-auto mb-4" />
+              <h3 className="font-serif text-lg text-muted-foreground mb-1">Not Available for This Route</h3>
               <p className="text-xs text-muted-foreground/60 max-w-xs mx-auto">
-                No active schedules found yet. If scraping is in progress, they will appear shortly.
+                This transport mode is not available for the selected distance. Try another tab.
               </p>
             </motion.div>
           ) : (
@@ -364,9 +390,27 @@ export default function SelectTransportPage() {
                       )}
 
                       {/* Header info */}
-                      <span className="text-[9px] uppercase tracking-[0.15em] font-semibold text-muted-foreground border border-border/40 px-3 py-1.5 rounded-full self-start mb-4 bg-card/20">
-                        {opt.mode}
-                      </span>
+                      <div className="flex items-center gap-2 mb-4">
+                        <span className="text-[9px] uppercase tracking-[0.15em] font-semibold text-muted-foreground border border-border/40 px-3 py-1.5 rounded-full bg-card/20">
+                          {opt.mode}
+                        </span>
+                        {/* Data source badge */}
+                        {opt.data_source === "live" && (
+                          <span className="text-[8px] uppercase tracking-[0.1em] font-bold text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full bg-emerald-500/10">
+                            ✅ Live
+                          </span>
+                        )}
+                        {opt.data_source === "estimated" && (
+                          <span className="text-[8px] uppercase tracking-[0.1em] font-bold text-amber-400 border border-amber-500/30 px-2.5 py-1 rounded-full bg-amber-500/10">
+                            ⏳ Estimated
+                          </span>
+                        )}
+                        {opt.data_source === "typical" && (
+                          <span className="text-[8px] uppercase tracking-[0.1em] font-bold text-slate-400 border border-slate-500/30 px-2.5 py-1 rounded-full bg-slate-500/10">
+                            📊 Typical
+                          </span>
+                        )}
+                      </div>
 
                       <h3 className="font-serif text-xl leading-tight pr-8 mb-2">{opt.operator}</h3>
 
@@ -397,9 +441,14 @@ export default function SelectTransportPage() {
                       {/* Prices */}
                       <div className="mt-auto pt-4 flex items-end justify-between">
                         <div>
-                          <span className="block text-[8px] uppercase tracking-[0.05em] text-muted-foreground">One Way</span>
+                          <span className="block text-[8px] uppercase tracking-[0.05em] text-muted-foreground">
+                            {opt.data_source === "live" ? "One Way" : "Fare Range (One Way)"}
+                          </span>
                           <span className="font-serif text-xl text-[var(--gold)] font-semibold">
-                            ₹{opt.price_min_inr.toLocaleString("en-IN")}
+                            {opt.data_source === "live" 
+                              ? `₹${opt.price_min_inr.toLocaleString("en-IN")}` 
+                              : `₹${opt.price_min_inr.toLocaleString("en-IN")} – ₹${opt.price_max_inr.toLocaleString("en-IN")}`
+                            }
                           </span>
                         </div>
                         <div className="text-right">

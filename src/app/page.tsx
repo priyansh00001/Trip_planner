@@ -275,7 +275,7 @@ export default function Home() {
 
           {/* Section C - Social Proof */}
           <div>
-            <h2 className="font-serif text-3xl md:text-4xl text-center mb-16">Travelers love Karyakram</h2>
+            <h2 className="font-serif text-3xl md:text-4xl text-center mb-16">Travelers love safarnama</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {[
                 { text: "Finally a travel app that gets Indian destinations right", author: "Priya M." },

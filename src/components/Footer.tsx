@@ -15,7 +15,7 @@ export function Footer() {
       <div className="container mx-auto max-w-7xl px-6 md:px-8">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-12 mb-16">
           <div className="space-y-4">
-            <span className="font-serif text-2xl tracking-wide text-foreground">Karyakram</span>
+            <span className="font-serif text-2xl tracking-[0.1em] text-foreground">safarnama</span>
             <p className="text-sm text-muted-foreground">
               AI-powered itineraries crafted for every kind of explorer.
             </p>
@@ -37,7 +37,7 @@ export function Footer() {
         </div>
         <div className="pt-8 border-t border-border/50 flex flex-col md:flex-row items-center justify-between gap-4">
           <p className="text-[10px] text-muted-foreground/50">
-            © 2025 Karyakram. All rights reserved.
+            © 2025 Safarnama. All rights reserved.
           </p>
           <div className="flex items-center gap-6">
             <Link href="/privacy" className="text-[10px] text-muted-foreground/50 hover:text-foreground transition-colors">Privacy</Link>
